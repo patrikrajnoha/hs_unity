@@ -43,14 +43,13 @@ Log files are stored in a designated `Logs` directory resolved automatically at 
 
 ### Resolution Strategy
 
-1. **Unity Editor:**
-   - Defaults to `Application.persistentDataPath/Logs` (`%USERPROFILE%\AppData\LocalLow\<CompanyName>\<ProductName>\Logs` on Windows) to prevent temporary log files from dirtying version-controlled project folders.
-2. **Windows Standalone Builds:**
-   - **Tier 1 (Preferred):** `<GameName>_Data/Logs/` inside the build directory.
+1. **Unity Editor and Windows standalone builds:**
+   - Default to `Application.persistentDataPath/Logs` (`%USERPROFILE%\AppData\LocalLow\<CompanyName>\<ProductName>\Logs` on Windows).
+2. **Fallback paths:**
+   - **Tier 1:** `<GameName>_Data/Logs/` inside the build directory.
    - **Tier 2:** `<ExecutableDirectory>/Logs/` beside the game `.exe`.
-   - Before accepting either directory, `GameLogger` executes a write-probe test (creating and deleting a temporary probe file) to verify write permissions.
-   - **Tier 3 (Fallback):** If the installation directory is read-only (e.g. installed under `C:\Program Files\` or protected Steam library folders without administrative privileges), `GameLogger` automatically falls back to `Path.Combine(Application.persistentDataPath, "Logs")`.
-   - **Tier 4 (Ultimate Fallback):** System temporary directory (`%TEMP%\HighStakes\Logs`).
+   - **Tier 3:** System temporary directory (`%TEMP%\HighStakes\Logs`).
+   - Before accepting a directory, `GameLogger` uses a temporary file to verify write permissions.
 3. **Resilience:**
    - Logging never crashes the game or requests administrative privileges under any circumstances.
    - The resolved absolute log directory is printed once to the Unity console during initialization:
@@ -164,8 +163,8 @@ Default configuration:
   "captureUnityErrors": true,
   "minimumLogLevel": 20,
   "maxFileSizeMB": 10,
-  "maxLogFiles": 10,
-  "maxStorageMB": 100,
+  "maxLogFiles": 100,
+  "maxStorageMB": 256,
   "flushIntervalSeconds": 2.0,
   "enableFirebaseLogging": false,
   "enableJsonlLogging": false
@@ -181,8 +180,8 @@ Default configuration:
 | `captureUnityErrors` | bool | `true` | Captures `Debug.LogError`, `Debug.LogWarning`, assertions, and exceptions. |
 | `minimumLogLevel` | int | `20` (Info) | 10 = Debug, 20 = Info, 30 = Warning, 40 = Error, 50 = Critical. |
 | `maxFileSizeMB` | int | `10` | Log file size limit in MB before rotating to part 2. |
-| `maxLogFiles` | int | `10` | Maximum historical session log files retained. |
-| `maxStorageMB` | int | `100` | Maximum total MB storage for logs in directory. |
+| `maxLogFiles` | int | `100` | Maximum historical log files retained by the bundled config. Each format counts separately. |
+| `maxStorageMB` | int | `256` | Maximum historical log storage in MB in the bundled config. |
 | `flushIntervalSeconds` | float | `2.0` | Background disk flush interval. |
 | `enableFirebaseLogging` | bool | `false` | Completely offline by default. Set `true` only for Firestore upload. |
 | `enableJsonlLogging` | bool | `false` | Enables secondary `.jsonl` log file output. |
@@ -218,7 +217,7 @@ To prevent unbounded disk usage on player computers:
    - A fresh header is written to the new file segment.
 2. **Historical Cleanup:**
    - At startup and on rotation, `GameLogger` scans the log directory for matching session logs (`game_*.log`, `game_*.jsonl`).
-   - If total matching files exceed `maxLogFiles` (default 10) or total size exceeds `maxStorageMB` (default 100 MB), the oldest files are safely deleted.
+   - The bundled config keeps up to 100 historical log files and 256 MB. Cleanup deletes the oldest files when either limit is exceeded.
    - The currently active session log file is strictly protected from deletion.
    - Non-matching files (e.g., user documents or Unity `Editor.log`) are never touched.
 
@@ -234,8 +233,8 @@ To prevent unbounded disk usage on player computers:
 
 ## Windows Standalone Behavior
 
-- On Windows desktop standalone builds, `GameLogger` prefers `<GameName>_Data/Logs/` or the directory beside the executable.
-- If running from a restricted location (e.g. Steam library in `C:\Program Files (x86)\Steam\steamapps\common\...` under a non-administrator account), the probe detects the permission failure and silently falls back to `%USERPROFILE%\AppData\LocalLow\<CompanyName>\<ProductName>\Logs`.
+- Windows standalone builds write to `%USERPROFILE%\AppData\LocalLow\<CompanyName>\<ProductName>\Logs` by default.
+- Use the `.jsonl` sidecar for structured playtest events and the session summary. See [playtest telemetry](../../../TELEMETRY.md) for the player code and event fields.
 - No UAC elevation prompts or administrator permissions are required.
 
 ---

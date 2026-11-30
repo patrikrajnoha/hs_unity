@@ -27,7 +27,7 @@ public static class GameplayAnalyticsTests
             Require(data.Sessions.Length == 0, "Empty directory");
             var format = typeof(GameLogger).GetMethod("FormatJsonlEntry", BindingFlags.NonPublic | BindingFlags.Static);
             string line = (string)format.Invoke(null, new object[] { new GameLogger.LogEntry {
-                EventId = "fixture", SessionId = "fixture-session", TimestampUtc = DateTime.UtcNow.ToString("o"),
+                EventId = "fixture", SessionId = "fixture-session", PlayerCode = "p07", TimestampUtc = DateTime.UtcNow.ToString("o"),
                 Category = "gameplay", Action = "campaign_complete", Message = "control\u0001quote\"slash\\",
                 PayloadJson = JsonUtility.ToJson(new GameplayEventData { score = 123, duration = 12, completed = true })
             }});
@@ -36,6 +36,12 @@ public static class GameplayAnalyticsTests
             data.ReadDirectory(folder);
             Require(data.Events.Count == 1 && data.CompletedSessions == 1, "Structured payload roundtrip and duplicate event IDs");
             Require(data.Events[0].data.score == 123 && data.SkippedLines == 1, "Malformed line and older diagnostics");
+            Require(data.Events[0].playerCode == "p07", "Structured events preserve the playtest player code");
+            Require(GameplayEventData.ClassifyPlayStyle(80, 30, 3, 4) == "insufficient_data", "Play style requires enough active time");
+            Require(GameplayEventData.ClassifyPlayStyle(90, 30, 1, 0) == "insufficient_data", "Mission time requires evidence of progression");
+            Require(GameplayEventData.ClassifyPlayStyle(90, 30, 2, 0) == "mission_focused", "Mission-focused style");
+            Require(GameplayEventData.ClassifyPlayStyle(20, 100, 0, 4) == "exploration_focused", "Exploration-focused style");
+            Require(GameplayEventData.ClassifyPlayStyle(60, 60, 2, 4) == "mixed", "Mixed style");
             var story = JsonUtility.FromJson<StoryFile>(Resources.Load<TextAsset>("City/old_quarter_story").text);
             var progress = new ContractProgress(story);
             progress.Signal(story.contracts[0].steps[0].signal); progress.Tick(10); progress.RecordNavigation(7); progress.RecordDetection();

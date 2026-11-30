@@ -113,7 +113,11 @@ public class GameMaster : MonoBehaviour
         PlayerStats stats = suspect.GetComponent<PlayerStats>();
         if (stats != null) stats.ChangeMoney(-stats.money);
         var city = FindAnyObjectByType<HighStakes.City.CityMissionDirector>();
-        if (city != null) city.ConfiscateMoney();
+        if (city != null)
+        {
+            city.RecordPoliceOutcome(suspect, escaped: false);
+            city.ConfiscateMoney();
+        }
         GameOverController.MarkPoliceArrest();
 
         PlayerUIManager playerUi = suspect.GetComponent<PlayerUIManager>();

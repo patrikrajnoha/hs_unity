@@ -36,6 +36,7 @@ public sealed class PlayerCameraModeSwitcher : MonoBehaviour
     private DialogueCameraController dialogueCameraController;
     private PlayerController playerController;
     private CameraMode currentMode;
+    private bool initialModeReported;
     private float orbitYaw;
     private float orbitPitch;
 
@@ -52,6 +53,12 @@ public sealed class PlayerCameraModeSwitcher : MonoBehaviour
         dialogueCameraController = GetComponent<DialogueCameraController>();
         playerController = GetComponent<PlayerController>();
         ApplyMode(startingMode);
+    }
+
+    private void Start()
+    {
+        initialModeReported = true;
+        RecordMode("initial");
     }
 
     private void Update()
@@ -110,6 +117,7 @@ public sealed class PlayerCameraModeSwitcher : MonoBehaviour
 
     private void ApplyMode(CameraMode mode)
     {
+        bool changed = currentMode != mode;
         currentMode = mode;
         if (playerCamera != null)
         {
@@ -141,6 +149,16 @@ public sealed class PlayerCameraModeSwitcher : MonoBehaviour
             orbitPitch = thirdPersonStartingPitch;
             UpdateThirdPersonCamera();
         }
+
+        if (changed && initialModeReported) RecordMode("switched");
+    }
+
+    private void RecordMode(string reason)
+    {
+        GameLogger.Track("camera_mode", new GameplayEventData {
+            cameraMode = IsThirdPerson ? "tps" : "fps",
+            reason = reason
+        });
     }
 
     private void UpdateThirdPersonCamera()

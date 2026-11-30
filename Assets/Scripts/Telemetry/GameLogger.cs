@@ -26,6 +26,7 @@ public sealed class GameLogger : MonoBehaviour
 {
     private const string ConfigResourceName = "GameLoggingConfig";
     private const string LegacyConfigResourceName = "FirebaseLoggingConfig";
+    private const string PlayerCodeKey = "HighStakes.Playtest.LocalPlayer";
     private const int MaxQueueCapacity = 4096;
 
     public struct LogEntry
@@ -40,6 +41,7 @@ public sealed class GameLogger : MonoBehaviour
         public string Scene;
         public string SessionId;
         public string PlayerId;
+        public string PlayerCode;
         public string BuildVersion;
         public string PayloadJson;
         public string Source;
@@ -58,6 +60,7 @@ public sealed class GameLogger : MonoBehaviour
     private string activeJsonlFilePath = string.Empty;
     private string sessionId = string.Empty;
     private string cachedPlayerId = "anonymous";
+    private string playerCode = string.Empty;
     private string cachedAppVersion = "1.0.0";
     private string cachedUnityVersion = "";
     private string cachedPlatform = "";
@@ -84,6 +87,11 @@ public sealed class GameLogger : MonoBehaviour
     private int shutdownExecuted;
     private bool initialized;
     private bool gameplaySession;
+    private readonly GameplayEventData playtestTotals = new GameplayEventData();
+    private readonly HashSet<Vector2Int> freeRoamSectors = new HashSet<Vector2Int>();
+    private double nextPlaytimeSnapshot = 15;
+    private string sessionEndPayload;
+    private bool quitRecorded;
 
     // File I/O
     private FileStream activeLogStream;
@@ -176,8 +184,9 @@ public sealed class GameLogger : MonoBehaviour
         SceneManager.sceneLoaded += OnSceneLoaded;
 
         // Create session ID
-        sessionId = Guid.NewGuid().ToString("N").Substring(0, 8);
-        sessionTimestampString = DateTime.UtcNow.ToString("yyyy-MM-dd_HH-mm-ss");
+        sessionId = Guid.NewGuid().ToString("N");
+        sessionTimestampString = DateTime.UtcNow.ToString("yyyy-MM-dd_HH-mm-ss", System.Globalization.CultureInfo.InvariantCulture);
+        if (gameplaySession) playerCode = ResolvePlayerCode();
 
         // Resolve log directory
         resolvedLogDirectory = ResolveLogDirectory();
@@ -210,6 +219,35 @@ public sealed class GameLogger : MonoBehaviour
     {
         cachedCurrentScene = scene.name;
         LogInfo("GAME", "scene_loaded", $"Loaded scene: {scene.name} (BuildIndex: {scene.buildIndex}, Mode: {mode})");
+    }
+
+    private static string ResolvePlayerCode()
+    {
+        string[] args = Environment.GetCommandLineArgs();
+        int index = Array.IndexOf(args, "-playtest-player");
+        if (index >= 0 && index + 1 < args.Length)
+        {
+            string code = args[index + 1].ToLowerInvariant();
+            if (code.Length > 0 && code.Length <= 32 &&
+                code[0] != '-' && Array.TrueForAll(code.ToCharArray(), c =>
+                    (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
+                return code;
+            Debug.LogWarning("[GameLogger] Invalid playtest player code. Using the local profile code.");
+        }
+
+        string localCode = Guid.NewGuid().ToString("N");
+        try
+        {
+            string saved = PlayerPrefs.GetString(PlayerCodeKey);
+            if (Guid.TryParseExact(saved, "N", out _)) return "local-" + saved;
+            PlayerPrefs.SetString(PlayerCodeKey, localCode);
+            PlayerPrefs.Save();
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning($"[GameLogger] Could not persist the local playtest profile: {ex.Message}");
+        }
+        return "local-" + localCode;
     }
 
     #region Configuration
@@ -249,19 +287,13 @@ public sealed class GameLogger : MonoBehaviour
 
     /// <summary>
     /// Resolves the log directory using a safe multi-tier strategy:
-    /// 1. In Unity Editor: Application.persistentDataPath/Logs (avoid dirtying version control).
-    /// 2. In Standalone: Try &lt;GameName&gt;_Data/Logs/, then beside executable, verify writable with probe.
-    /// 3. Fallback: Application.persistentDataPath/Logs.
-    /// 4. Never crash if write is restricted.
+    /// Prefer the per-user persistent data directory, then try the game and temporary directories.
     /// </summary>
     private string ResolveLogDirectory()
     {
-        if (Application.isEditor)
-        {
-            string editorLogs = Path.Combine(Application.persistentDataPath, "Logs");
-            if (TryCreateAndVerifyWritable(editorLogs))
-                return editorLogs;
-        }
+        string persistentLogs = Path.Combine(Application.persistentDataPath, "Logs");
+        if (TryCreateAndVerifyWritable(persistentLogs))
+            return persistentLogs;
 
         // Standalone Player: Tier 1 - Inside <GameName>_Data/Logs
         try
@@ -285,16 +317,7 @@ public sealed class GameLogger : MonoBehaviour
         }
         catch { }
 
-        // Tier 3 - Persistent data path
-        try
-        {
-            string persistentLogs = Path.Combine(Application.persistentDataPath, "Logs");
-            if (TryCreateAndVerifyWritable(persistentLogs))
-                return persistentLogs;
-        }
-        catch { }
-
-        // Tier 4 - System temporary directory fallback
+        // System temporary directory fallback
         try
         {
             string tempLogs = Path.Combine(Path.GetTempPath(), "HighStakes", "Logs");
@@ -305,7 +328,7 @@ public sealed class GameLogger : MonoBehaviour
 
         // If all fail, return persistentDataPath without throwing
         fileLoggingUnavailable = true;
-        return Path.Combine(Application.persistentDataPath, "Logs");
+        return persistentLogs;
     }
 
     private static bool TryCreateAndVerifyWritable(string dirPath)
@@ -344,7 +367,8 @@ public sealed class GameLogger : MonoBehaviour
                 Directory.CreateDirectory(resolvedLogDirectory);
 
             string partSuffix = currentPartNumber > 1 ? $"_{currentPartNumber:D2}" : string.Empty;
-            string baseFileName = $"game_{sessionTimestampString}_{sessionId}{partSuffix}";
+            string playerSuffix = string.IsNullOrEmpty(playerCode) ? "" : $"_{playerCode}";
+            string baseFileName = $"game_{sessionTimestampString}{playerSuffix}_{sessionId}{partSuffix}";
 
             activeLogFilePath = Path.Combine(resolvedLogDirectory, $"{baseFileName}.log");
             activeLogStream = new FileStream(activeLogFilePath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
@@ -380,6 +404,8 @@ public sealed class GameLogger : MonoBehaviour
         writer.WriteLine($"Unity version: {cachedUnityVersion}");
         writer.WriteLine($"Platform: {cachedPlatform}");
         writer.WriteLine($"Session ID: {sessionId}");
+        if (!string.IsNullOrEmpty(playerCode))
+            writer.WriteLine($"Playtest player: {playerCode}");
         if (currentPartNumber > 1)
             writer.WriteLine($"Log part: {currentPartNumber}");
         writer.WriteLine($"Log directory: {resolvedLogDirectory}");
@@ -639,6 +665,8 @@ public sealed class GameLogger : MonoBehaviour
         if (!string.IsNullOrEmpty(entry.PayloadJson))
         {
             sb.Append("\"source\":\"").Append(EscapeJson(entry.Source)).Append("\",");
+            if (!string.IsNullOrEmpty(entry.PlayerCode))
+                sb.Append("\"playerCode\":\"").Append(EscapeJson(entry.PlayerCode)).Append("\",");
             sb.Append("\"data\":").Append(entry.PayloadJson).Append(',');
         }
         sb.Append("\"build\":\"").Append(EscapeJson(entry.BuildVersion)).Append("\"");
@@ -725,9 +753,82 @@ public sealed class GameLogger : MonoBehaviour
         {
             var logger = instance;
             if (ReferenceEquals(logger, null) || data == null) return;
+            data.sessionSeconds = logger.sessionClock.Elapsed.TotalSeconds;
+            logger.UpdatePlaytestTotals(action, data);
             logger.EnqueueLog(GameLogLevel.Info, "gameplay", action, "", null, JsonUtility.ToJson(data), false);
         }
         catch { /* Optional telemetry must never interrupt gameplay. */ }
+    }
+
+    private void UpdatePlaytestTotals(string action, GameplayEventData data)
+    {
+        switch (action)
+        {
+            case "objective_complete":
+                if (data.mode == "mission") playtestTotals.missionObjectives++;
+                break;
+            case "police_escape": playtestTotals.policeEscapes++; break;
+            case "police_arrest": playtestTotals.policeArrests++; break;
+            case "drug_sale_attempt": playtestTotals.saleAttempts++; break;
+            case "drug_sale_completed":
+                playtestTotals.salesCompleted++;
+                playtestTotals.unitsSold += data.quantity;
+                playtestTotals.saleIncome += data.cash;
+                break;
+            case "warehouse_purchase": playtestTotals.warehouseCashSpent += data.cash; break;
+            case "camera_mode":
+                playtestTotals.cameraMode = data.cameraMode;
+                playtestTotals.usedFps |= data.cameraMode == "fps";
+                playtestTotals.usedTps |= data.cameraMode == "tps";
+                if (data.reason == "switched") playtestTotals.cameraSwitches++;
+                break;
+        }
+    }
+
+    public static void RecordPlaytime(float seconds, bool mission)
+    {
+        var logger = instance;
+        if (logger == null || !logger.gameplaySession || logger.quitRecorded) return;
+        var totals = logger.playtestTotals;
+        if (mission) totals.missionSeconds += seconds;
+        else totals.freeRoamSeconds += seconds;
+        totals.activePlaySeconds = totals.missionSeconds + totals.freeRoamSeconds;
+        if (totals.activePlaySeconds < logger.nextPlaytimeSnapshot) return;
+        logger.nextPlaytimeSnapshot += 15;
+        logger.UpdatePlayStyle();
+        Track("playtest_progress", totals);
+    }
+
+    public static void RecordFreeRoamSector(Vector3 position)
+    {
+        var logger = instance;
+        if (logger == null || !logger.gameplaySession || logger.quitRecorded) return;
+        const float sectorSize = 12f;
+        var sector = new Vector2Int(Mathf.FloorToInt(position.x / sectorSize), Mathf.FloorToInt(position.z / sectorSize));
+        if (!logger.freeRoamSectors.Add(sector)) return;
+        logger.playtestTotals.exploredSectors = logger.freeRoamSectors.Count;
+        Track("free_roam_sector", new GameplayEventData { sectorX = sector.x, sectorZ = sector.y });
+    }
+
+    private void UpdatePlayStyle()
+    {
+        playtestTotals.playStyleModel = GameplayEventData.PlayStyleModel;
+        playtestTotals.playStyle = GameplayEventData.ClassifyPlayStyle(playtestTotals.missionSeconds,
+            playtestTotals.freeRoamSeconds, playtestTotals.missionObjectives, playtestTotals.exploredSectors);
+    }
+
+    public static void RecordPlaytestExit(string reason, bool quitting = false)
+    {
+        var logger = instance;
+        if (logger == null || !logger.gameplaySession || logger.quitRecorded) return;
+        var city = HighStakes.City.CityMissionDirector.TelemetryOwner;
+        var data = city != null ? city.PlaytestActivity() : new GameplayEventData { activity = "menu" };
+        data.reason = reason;
+        data.activePlaySeconds = logger.playtestTotals.activePlaySeconds;
+        data.missionSeconds = logger.playtestTotals.missionSeconds;
+        data.freeRoamSeconds = logger.playtestTotals.freeRoamSeconds;
+        Track("playtest_exit", data);
+        if (quitting) logger.quitRecorded = true;
     }
 
     private bool TryQueueEntry(LogEntry entry)
@@ -773,6 +874,7 @@ public sealed class GameLogger : MonoBehaviour
             Scene = cachedCurrentScene,
             SessionId = sessionId,
             PlayerId = cachedPlayerId,
+            PlayerCode = playerCode,
             BuildVersion = cachedAppVersion,
             PayloadJson = payloadJson,
             Source = GameplaySource
@@ -936,6 +1038,15 @@ public sealed class GameLogger : MonoBehaviour
 
     private void OnApplicationQuit()
     {
+        if (gameplaySession)
+        {
+            RecordPlaytestExit("application_quit", true);
+            UpdatePlayStyle();
+            playtestTotals.sessionSeconds = sessionClock.Elapsed.TotalSeconds;
+            playtestTotals.duration = (float)playtestTotals.sessionSeconds;
+            playtestTotals.completed = CampaignCompleted;
+            sessionEndPayload = JsonUtility.ToJson(playtestTotals);
+        }
         Shutdown();
     }
 
@@ -967,9 +1078,13 @@ public sealed class GameLogger : MonoBehaviour
         catch { }
 
         EnqueueLog(GameLogLevel.Info, "GAME", "game_shutdown", "Application shutdown requested. Draining log queue.", null, null, false);
-        if (gameplaySession) EnqueueLog(GameLogLevel.Info, "gameplay", "session_end", "", null,
-            "{\"duration\":" + sessionClock.Elapsed.TotalSeconds.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) +
-            ",\"completed\":" + (CampaignCompleted ? "true" : "false") + "}", false);
+        if (gameplaySession)
+        {
+            string payload = sessionEndPayload ?? (
+                "{\"duration\":" + sessionClock.Elapsed.TotalSeconds.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) +
+                ",\"completed\":" + (CampaignCompleted ? "true" : "false") + "}");
+            EnqueueLog(GameLogLevel.Info, "gameplay", "session_end", "", null, payload, false);
+        }
         lock (queueGate) acceptingEvents = false;
 
         isWorkerRunning = false;

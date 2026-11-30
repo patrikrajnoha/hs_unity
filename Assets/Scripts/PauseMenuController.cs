@@ -124,6 +124,7 @@ public class PauseMenuController : MonoBehaviour
 
     public void ReturnToMainMenu()
     {
+        GameLogger.RecordPlaytestExit("return_to_menu");
         GameLogger.LogInfo("gameplay", "return_to_main_menu", "Returning to Menu from pause menu");
         SetPaused(false);
         SceneManager.LoadScene("Menu");
@@ -131,6 +132,7 @@ public class PauseMenuController : MonoBehaviour
 
     public void QuitGame()
     {
+        GameLogger.RecordPlaytestExit("quit_from_pause", true);
         GameLogger.LogInfo("gameplay", "quit_game", "Quitting game from pause menu");
         SetPaused(false);
 

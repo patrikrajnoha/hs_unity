@@ -80,6 +80,7 @@ public sealed class GameOverController : MonoBehaviour
 
     public void ReturnToMainMenu()
     {
+        GameLogger.RecordPlaytestExit("return_to_menu");
         policeArrest = false;
         confiscateOnRestart = false;
         GameLogger.LogInfo("gameplay", "return_to_main_menu", "Returning to main menu scene: " + mainMenuSceneName);

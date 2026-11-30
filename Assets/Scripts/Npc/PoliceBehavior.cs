@@ -173,6 +173,7 @@ public class PoliceBehavior : MonoBehaviour, INpcBehavior
         PoliceHeatController heat = suspect != null ? suspect.GetComponent<PoliceHeatController>() : null;
         if (heat != null) heat.EndPursuit();
         if (gm != null) gm.ClearPoliceChase(suspect);
+        HighStakes.City.CityMissionDirector.TelemetryOwner?.RecordPoliceOutcome(suspect, escaped: true);
     }
 
     private void DetectSaleInProgress()

@@ -5,6 +5,7 @@ namespace HighStakes.City
     // Bounds are queried rather than triggers, avoiding trigger/Rigidbody setup dependencies.
     public sealed class CityInterior : MonoBehaviour
     {
+        public const string WarehouseRoomName = "Warehouse / Production";
         public string roomName;
         public Vector3 size;
         public bool Contains(Vector3 position)

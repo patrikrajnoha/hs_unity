@@ -280,6 +280,7 @@ public sealed class HighStakesMainMenu : MonoBehaviour
 
     private static void QuitGame()
     {
+        GameLogger.RecordPlaytestExit("quit_from_menu", true);
         GameLogger.LogInfo("game", "quit_game", "Main menu: Quit selected");
         Time.timeScale = 1f;
 #if UNITY_EDITOR

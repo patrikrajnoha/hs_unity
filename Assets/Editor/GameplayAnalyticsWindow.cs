@@ -9,7 +9,7 @@ using UnityEngine;
 public sealed class GameplayLogRecord
 {
     public int schemaVersion;
-    public string eventId, timestamp, category, action, sessionId, scene, source;
+    public string eventId, timestamp, category, action, sessionId, scene, source, playerCode;
     public GameplayEventData data;
 }
 
@@ -127,7 +127,13 @@ public sealed class GameplayAnalyticsWindow : EditorWindow
         {
             var sessions = log.Sessions;
             int selection = Mathf.Max(0, Array.IndexOf(sessions, selectedSession));
-            selectedSession = sessions[EditorGUILayout.Popup("Movement session", selection, sessions.Select(s => s + " / " + log.SessionSource(s)).ToArray())];
+            selectedSession = sessions[EditorGUILayout.Popup("Session", selection, sessions.Select(s =>
+            {
+                string player = log.Events.FirstOrDefault(e => e.sessionId == s && !string.IsNullOrEmpty(e.playerCode))?.playerCode;
+                return s + " / " + (player ?? log.SessionSource(s)) +
+                    (player != null && log.SessionSource(s) != "player" ? " / " + log.SessionSource(s) : "");
+            }).ToArray())];
+            DrawPlaytestMetrics();
             showPaths = EditorGUILayout.Toggle("Show movement map", showPaths);
             if (showPaths) DrawMap();
             EditorGUILayout.LabelField("Mission performance — all recorded sessions", EditorStyles.boldLabel);
@@ -164,6 +170,52 @@ public sealed class GameplayAnalyticsWindow : EditorWindow
         EditorGUILayout.LabelField($"Skipped malformed lines: {log.SkippedLines}; unreadable files: {log.UnreadableFiles}");
         EditorGUILayout.EndScrollView();
     }
+
+    private void DrawPlaytestMetrics()
+    {
+        var session = log.Events.Where(e => e.sessionId == selectedSession).ToArray();
+        var snapshot = session.LastOrDefault(IsPlaytimeSnapshot);
+        var exit = session.LastOrDefault(e => e.action == "playtest_exit");
+        if (snapshot != null || exit != null)
+        {
+            EditorGUILayout.LabelField("Selected playtest", EditorStyles.boldLabel);
+            var time = exit != null && (snapshot == null || exit.data.activePlaySeconds > snapshot.data.activePlaySeconds)
+                ? exit.data : snapshot.data;
+            string style = snapshot?.data.playStyle ?? "insufficient_data";
+            EditorGUILayout.LabelField("Time and play style", $"Missions {time.missionSeconds:0.0}s / Free Roam {time.freeRoamSeconds:0.0}s / {style}");
+            EditorGUILayout.LabelField("Pursuits and warehouse",
+                $"{session.Count(e => e.action == "police_escape")} escapes / {session.Count(e => e.action == "police_arrest")} arrests / ${session.Where(e => e.action == "warehouse_purchase").Sum(e => (decimal)e.data.cash):N0} spent");
+            var modes = session.Where(e => e.action == "camera_mode").Select(e => e.data.cameraMode).Distinct();
+            EditorGUILayout.LabelField("Camera", string.Join(", ", modes));
+            if (exit != null)
+                EditorGUILayout.LabelField("Last exit", $"{exit.data.reason} / {exit.data.activity} / {exit.data.idleSeconds:0.0}s since last input");
+        }
+
+        var playerSessions = log.Events.GroupBy(e => e.sessionId)
+            .Where(g => g.All(e => e.source == "player") && !string.IsNullOrEmpty(g.First().playerCode))
+            .GroupBy(g => g.First().playerCode);
+        EditorGUILayout.Space();
+        EditorGUILayout.LabelField("Player play styles and street sales", EditorStyles.boldLabel);
+        foreach (var player in playerSessions)
+        {
+            var events = player.SelectMany(s => s).ToArray();
+            var timeRecords = player.Select(s => s.LastOrDefault(e => IsPlaytimeSnapshot(e) || e.action == "playtest_exit"))
+                .Where(e => e != null).ToArray();
+            double mission = timeRecords.Sum(e => e.data.missionSeconds);
+            double freeRoam = timeRecords.Sum(e => e.data.freeRoamSeconds);
+            int objectives = events.Count(e => e.action == "objective_complete" && e.data.mode == "mission");
+            int sectors = events.Where(e => e.action == "free_roam_sector").Select(e => (e.data.sectorX, e.data.sectorZ)).Distinct().Count();
+            int offers = events.Count(e => e.action == "drug_sale_attempt");
+            int sales = events.Count(e => e.action == "drug_sale_completed");
+            string style = GameplayEventData.ClassifyPlayStyle(mission, freeRoam, objectives, sectors);
+            string offerRate = mission + freeRoam > 0 ? $" / {offers * 60 / (mission + freeRoam):0.00} offers/min" : "";
+            EditorGUILayout.LabelField(player.Key, $"{style} / {offers} offers / {sales} sales{offerRate}");
+        }
+    }
+
+    private static bool IsPlaytimeSnapshot(GameplayLogRecord entry) =>
+        !string.IsNullOrEmpty(entry.data.playStyleModel) && (entry.action == "session_end" || entry.action == "playtest_progress");
+
     private void DrawMap()
     {
         EditorGUILayout.LabelField("Old Quarter — north up, world X/Z, ±45 m", EditorStyles.boldLabel);

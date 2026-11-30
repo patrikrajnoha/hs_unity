@@ -208,7 +208,7 @@ namespace HighStakes.City
             if (position.x == -17 && position.z == -19) { room = "Workshop / Safehouse"; unlockLevel = 1; }
             if (position.x == 32 && position.z == -19) { room = "Archive / Records"; unlockLevel = 3; }
             // A separate, always-open production building; authored mission positions stay unchanged.
-            if (position.x == -32 && position.z == -19) room = "Warehouse / Production";
+            if (position.x == -32 && position.z == -19) room = CityInterior.WarehouseRoomName;
             if (position.x == -17 && position.z == 19) { room = "Radio House / Studio"; unlockLevel = 5; }
             if (room == null)
             {
@@ -236,7 +236,7 @@ namespace HighStakes.City
                 var upper = Box("Ceiling and upper floors", module, Vector3.up * ((height + 3.8f) / 2), new Vector3(width, height - 3.8f, depth), wall);
                 var upperModifier = upper.AddComponent<NavMeshModifier>(); upperModifier.overrideArea = true; upperModifier.area = 1;
                 FurnishRoom(module, room);
-                if (room == "Warehouse / Production")
+                if (room == CityInterior.WarehouseRoomName)
                 {
                     safehouseFarming = module.gameObject.AddComponent<SafehouseFarmingSystem>();
                     safehouseFarming.Build(module, stone, trim, glass, navy, mint, signFont, signMaterial);

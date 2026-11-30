@@ -13,6 +13,7 @@ namespace HighStakes.City
         private const float InteractionRange = 2.7f;
         private const int PoliceReportDelay = 8;
         private const float SaleOfferCooldown = 25f;
+        private const double IdleThresholdSeconds = 60;
         private PlayerController player;
         private Inventory inventory;
         private PlayerProductEffects productEffects;
@@ -32,6 +33,8 @@ namespace HighStakes.City
         private bool betweenLevels, ended;
         private Vector3 spawn;
         private float gameplayElapsed, sampleTime, objectiveElapsed;
+        private double lastInputAt;
+        private bool playerIdle;
         public static CityMissionDirector TelemetryOwner { get; private set; }
         public ContractProgress Progress => progress;
         public bool HasEnded => ended;
@@ -83,6 +86,7 @@ namespace HighStakes.City
             }
             progress = new ContractProgress(story, saved);
             TelemetryOwner = this;
+            lastInputAt = Time.realtimeSinceStartupAsDouble;
             GameLogger.CampaignCompleted |= progress.Finished;
             hud.Choose = Choose;
             CreateObjectiveGroundGlow();
@@ -113,6 +117,7 @@ namespace HighStakes.City
         {
             if (progress == null || player == null) return;
             var keyboard = Keyboard.current;
+            TrackPlayerActivity(keyboard);
             // Results own input. Escape must never unlock a completed campaign.
             if (ended) return;
             if (betweenLevels)
@@ -121,6 +126,8 @@ namespace HighStakes.City
                 return;
             }
             if (Time.timeScale <= 0 || GameMaster.GameOverActive) return;
+            bool countPlaytime = Application.isFocused && !playerIdle;
+            if (countPlaytime) GameLogger.RecordPlaytime(Time.unscaledDeltaTime, progress.Active);
             DispatchPoliceReport();
             if (conversation != null)
             {
@@ -147,6 +154,8 @@ namespace HighStakes.City
                 sampleTime %= 1f;
                 var data = EventData(); data.elapsed = gameplayElapsed;
                 GameLogger.Track("player_position", data);
+                if (countPlaytime && !progress.Active && !player.IsDialogueInputLocked)
+                    GameLogger.RecordFreeRoamSector(player.transform.position);
             }
             if (progress.Tick(Time.deltaTime))
             {
@@ -197,6 +206,45 @@ namespace HighStakes.City
             else if (keyboard != null && keyboard.gKey.wasPressedThisFrame && customer != null) OfferProduct(customer);
             else if (keyboard != null && keyboard.xKey.wasPressedThisFrame && productEffects != null && inventory != null)
                 ConsumeSelectedProduct();
+        }
+
+        private void TrackPlayerActivity(Keyboard keyboard)
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+            var mouse = Mouse.current;
+            var gamepad = Gamepad.current;
+            bool hasInput = Application.isFocused &&
+                ((keyboard != null && (keyboard.anyKey.wasPressedThisFrame || keyboard.wKey.isPressed ||
+                    keyboard.aKey.isPressed || keyboard.sKey.isPressed || keyboard.dKey.isPressed)) ||
+                (mouse != null && (mouse.delta.ReadValue().sqrMagnitude > 1f || mouse.leftButton.wasPressedThisFrame ||
+                    mouse.rightButton.wasPressedThisFrame || mouse.scroll.ReadValue().sqrMagnitude > 0f)) ||
+                (gamepad != null && (gamepad.leftStick.ReadValue().sqrMagnitude > 0.04f ||
+                    gamepad.buttonSouth.wasPressedThisFrame)));
+            if (hasInput)
+            {
+                if (playerIdle) GameLogger.Track("player_active_again", PlaytestActivity());
+                lastInputAt = now;
+                playerIdle = false;
+            }
+            else if (!playerIdle && now - lastInputAt >= IdleThresholdSeconds)
+            {
+                playerIdle = true;
+                GameLogger.Track("player_idle", PlaytestActivity());
+            }
+        }
+
+        public GameplayEventData PlaytestActivity()
+        {
+            var data = EventData();
+            data.idleSeconds = Time.realtimeSinceStartupAsDouble - lastInputAt;
+            if (!Application.isFocused) data.activity = "unfocused";
+            else if (GameMaster.GameOverActive) data.activity = "game_over";
+            else if (ended || betweenLevels) data.activity = "results";
+            else if (Time.timeScale <= 0) data.activity = "paused";
+            else if (IsConversationActive) data.activity = "dialogue";
+            else if (player != null && player.IsDialogueInputLocked) data.activity = "input_locked";
+            else data.activity = "playing";
+            return data;
         }
 
         private void ConsumeSelectedProduct()
@@ -322,6 +370,11 @@ namespace HighStakes.City
 
             actor.NextSaleOfferTime = Time.time + SaleOfferCooldown;
             CityStreetTrade.Reaction reaction = CityStreetTrade.RollReaction(actor);
+            var offer = EventData();
+            offer.itemId = product.name;
+            offer.actorId = actor.id;
+            offer.reason = reaction.ToString().ToLowerInvariant();
+            GameLogger.Track("drug_sale_attempt", offer);
             if (reaction == CityStreetTrade.Reaction.Negotiate)
             {
                 streetTrade = new CityStreetTrade(product, inventory.GetItemAmount(product));
@@ -422,6 +475,12 @@ namespace HighStakes.City
             }
 
             progress.CreditStreetSale(sale.Total);
+            var result = EventData();
+            result.itemId = sale.Product.name;
+            result.actorId = speakingTo.id;
+            result.quantity = sale.Quantity;
+            result.cash = sale.Total;
+            GameLogger.Track("drug_sale_completed", result);
             if (sale.Product.isIllegal) GameMaster.ReportCompletedSale(player.gameObject);
             SaveCheckpoint();
             GameLogger.LogInfo("economy", "street_sale_completed", $"Sold {sale.Quantity} x {sale.Product.name} to {speakingTo.id} for ${sale.Total}");
@@ -557,6 +616,7 @@ namespace HighStakes.City
         }
         public void QuitGame()
         {
+            GameLogger.RecordPlaytestExit("quit_from_results", true);
             Time.timeScale = 1;
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.isPlaying = false;
@@ -601,6 +661,11 @@ namespace HighStakes.City
             progress?.RecordDetection();
             var data = EventData(); data.reason = reason; data.position = position; data.hasPosition = true;
             GameLogger.Track("police_alert", data);
+        }
+        public void RecordPoliceOutcome(GameObject suspect, bool escaped)
+        {
+            if (player == null || suspect != player.gameObject) return;
+            GameLogger.Track(escaped ? "police_escape" : "police_arrest", EventData());
         }
         public void RecordItem(string itemId, Vector3 position)
         {

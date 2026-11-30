@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using HighStakes.City;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -101,6 +102,12 @@ public class Shop : MonoBehaviour
 
         // Pay for item
         playerStats.ChangeMoney(-entry.price);
+        if (entry.price > 0 && CityInterior.RoomAt(playerStats.transform.position) == CityInterior.WarehouseRoomName)
+        {
+            GameLogger.Track("warehouse_purchase", new GameplayEventData {
+                itemId = entry.item.name, quantity = 1, cash = entry.price
+            });
+        }
 
         GameLogger.LogInfo("economy", "item_bought", $"Bought {entry.item.name} for ${entry.price} (remaining stock: {entry.quantity - 1})");
         Debug.Log($"Bought {entry.item.name} for ${entry.price}");

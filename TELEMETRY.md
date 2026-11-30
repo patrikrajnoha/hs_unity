@@ -2,9 +2,11 @@
 
 Open **HighStakes > Analytics > Gameplay Sessions** in the Unity Editor. Click **Reload** after playing; select a session for its movement map. Browse can select an archived log directory. No service account, network connection or additional package is required.
 
-In the Editor the default directory is `Application.persistentDataPath/Logs` (on this Windows installation: `%USERPROFILE%/AppData/LocalLow/Nutelka/hs_unity/Logs`). **HighStakes > Open Logs Folder** is also available through the existing log tools. In a standalone player the logger tries the game's Data directory, executable directory, persistent data directory, then a temporary fallback. The resolved location appears in the Console and diagnostic log header.
+The Editor and Windows build write to `%USERPROFILE%\AppData\LocalLow\Nutelka\hs_unity\Logs` (`Application.persistentDataPath/Logs`). If that path is unwritable, the logger tries the game's Data directory, the executable directory, and the system temporary directory. The resolved location appears in the Console and diagnostic log header. **HighStakes > Open Logs Folder** opens the directory from the Editor.
 
-`Assets/Resources/GameLoggingConfig.json` enables diagnostic `.log` and structured `.jsonl` files by default. Firebase remains disabled. Gameplay payloads are always local, even if the optional diagnostic uploader is enabled. JSONL omits the legacy player identifier; session and event IDs are random local correlation IDs. Positions refer only to the fictional game map. Never add names, emails, account IDs or device identifiers to these payloads.
+Each launch of the game or entry into Editor Play Mode creates a dated `.log` and `.jsonl` pair named `game_<UTC-date-and-time>_<playerCode>_<sessionId>`. Scene changes and retries stay in the same session. By default, each local game profile gets a persistent random `playerCode`. On a shared PC, run `hs_unity.exe -playtest-player p07` with the same assigned code for each run of that participant. Use up to 32 letters, digits, hyphens or underscores, with a letter, digit or underscore first. Use codes assigned for the playtest. Positions refer to the fictional map.
+
+`Assets/Resources/GameLoggingConfig.json` enables both file formats by default. Firebase is disabled and gameplay payloads stay local. Keep any logs needed for a longer study in an archive directory outside the logger's retention window.
 
 ## Envelope and payload
 
@@ -15,12 +17,20 @@ Each JSONL line is an independent JSON object. Existing diagnostic fields remain
 | Action | Meaningful fields |
 | --- | --- |
 | `session_start` | Envelope session ID, timestamp, scene |
-| `session_end` | `duration` (wall time), `completed` (a completed campaign was played or loaded in this session) |
+| `session_end` | `duration` (wall time), `completed` (a completed campaign was played or loaded in this session), plus the totals below on normal exit |
 | `mission_start` | `missionId`, `missionNumber`, `attempt`, envelope timestamp |
 | `objective_complete` | `missionId`, `objectiveId`, `attempt`, `elapsed` (attempt time), `objectiveSeconds` |
 | `choice_selected` | `dialogueId`, `choice`, `signal`, current `missionId` and `objectiveId` |
 | `item_collected` | `itemId`, `hasPosition`, `position`, current mission/mode; emitted on successful story collection or inventory pickup |
 | `police_alert` | `reason` (`alarm_call` or `visual_detection`), `position`, `hasPosition`, current mission/objective/attempt; one event per officer beginning a chase |
+| `police_escape`, `police_arrest` | Current mission and position. An escape is recorded after the last pursuing officer abandons the search. |
+| `drug_sale_attempt` | `actorId`, `itemId`, buyer reaction in `reason` (`negotiate`, `ignore`, `report`). Offers blocked by cooldown or an invalid product do not count. |
+| `drug_sale_completed` | `actorId`, `itemId`, `quantity`, `cash` actually credited |
+| `warehouse_purchase` | `itemId`, `quantity`, `cash` deducted by the shop while the player is in the production warehouse. Current Old Quarter warehouse supplies are free. |
+| `camera_mode` | `cameraMode` (`fps` or `tps`), `reason` (`initial` or `switched`) |
+| `player_idle`, `player_active_again`, `playtest_exit` | `idleSeconds` since monitored input, `activity`, `sessionSeconds`, mission/objective and position in Old Quarter. Exit events include a reason and the current playtime split. |
+| `free_roam_sector` | First active visit during the session to a 12 × 12 m map cell, identified by `sectorX` and `sectorZ` |
+| `playtest_progress`, `session_end` | Cumulative playtime split, pursuit/sale/spending totals, camera usage flags, `missionObjectives`, `exploredSectors`, `playStyle` and `playStyleModel`. Progress is written every 15 seconds of counted playtime. |
 | `mission_failed` | `missionId`, `objectiveId`, `reason` (`timeout`, `caught`, `restart`), `elapsed`, `objectiveSeconds`, failed `attempt`, position |
 | `mission_complete` | **Completed** `missionId` and `missionNumber`, `duration`, mission `score`, `totalScore`, `penalties`, `failures`, `mistakes`, `navigationSeconds`, `detections`, `efficiency`, `strategy` |
 | `campaign_complete` | Final mission identity, `totalScore`, `rank`, campaign `duration`, `retries`, total `failures`/`mistakes`, `completed` |
@@ -37,6 +47,10 @@ The existing file-size rotation, file-count retention and storage retention rema
 
 ## Interpreting the analytics
 
+- `missionSeconds` counts time with an active contract. `freeRoamSeconds` counts time in Old Quarter without one, including between briefings after dismissing results. Both include ordinary dialogue and exclude the main menu, pause, results, game over, unfocused windows and time after 60 seconds without monitored input. `sessionSeconds` measures wall time since the logger started.
+- `player_idle` marks 60 seconds without monitored input. `playtest_exit` identifies where a player quit or returned to the menu and how long they had been idle. Use these as behavioral drop-off signals. The player's reason for leaving is unknown.
+- The player table groups human runs by `playerCode` and reports attempts, completed sales and attempts per minute of active play. An attempt can indicate interest in the selling mechanic even if the buyer rejects the offer.
+- `yee_advancement_discovery_v1` describes the observed style of play using rules inspired by Advancement and Discovery. It requires at least 120 seconds of active play. `mission_focused` requires at least 65% mission time and two completed objectives after accepting a contract. `exploration_focused` requires at least 65% Free Roam time and four distinct Free Roam map cells. `mixed` requires both activity signals when neither mode meets the dominance rule. Other runs are `insufficient_data`. The Editor combines the same inputs across a player's available human sessions. The thresholds were chosen for this game and have not been validated as a measure of player motivation. [Yee, Motivations for Play in Online Games (2006)](https://www.nickyee.com/pubs/Yee%20-%20Motivations%20%282006%29.pdf)
 - Overview groups rotated parts by session ID and deduplicates event IDs. A session is completed if it has a campaign-complete event or a completed session end. Ended-session average duration uses wall time (including pause); incomplete sessions use the maximum observed active sampling time and are lower bounds.
 - Mission time is the total active mission time across attempts. Scores and penalties come from the existing score model, rather than being recalculated in the analytics window. Failure frequency is recorded failures / recorded mission starts. Retry counts are observed starts with attempt > 1; interrupted/missing logs can undercount them.
 - Objective time measures active time between accepted steps within an attempt, excluding dialogue and pause. Failed steps and incorrect choices are counted separately and sorted first. Navigation estimates active time beyond the current target's 2.7-metre interaction radius; it includes travel, detours and wandering, rather than inferring player intent.
