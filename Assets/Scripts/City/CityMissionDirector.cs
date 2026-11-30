@@ -34,6 +34,7 @@ namespace HighStakes.City
         private Vector3 spawn;
         private float gameplayElapsed, sampleTime, objectiveElapsed;
         private double lastInputAt;
+        private double playtestFrameAt;
         private bool playerIdle;
         public static CityMissionDirector TelemetryOwner { get; private set; }
         public ContractProgress Progress => progress;
@@ -87,6 +88,7 @@ namespace HighStakes.City
             progress = new ContractProgress(story, saved);
             TelemetryOwner = this;
             lastInputAt = Time.realtimeSinceStartupAsDouble;
+            playtestFrameAt = lastInputAt;
             GameLogger.CampaignCompleted |= progress.Finished;
             hud.Choose = Choose;
             CreateObjectiveGroundGlow();
@@ -116,8 +118,11 @@ namespace HighStakes.City
         private void Update()
         {
             if (progress == null || player == null) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            double playtestDelta = now - playtestFrameAt;
+            playtestFrameAt = now;
             var keyboard = Keyboard.current;
-            TrackPlayerActivity(keyboard);
+            TrackPlayerActivity(keyboard, now);
             // Results own input. Escape must never unlock a completed campaign.
             if (ended) return;
             if (betweenLevels)
@@ -127,7 +132,7 @@ namespace HighStakes.City
             }
             if (Time.timeScale <= 0 || GameMaster.GameOverActive) return;
             bool countPlaytime = Application.isFocused && !playerIdle;
-            if (countPlaytime) GameLogger.RecordPlaytime(Time.unscaledDeltaTime, progress.Active);
+            if (countPlaytime) GameLogger.RecordPlaytime(playtestDelta, progress.Active);
             DispatchPoliceReport();
             if (conversation != null)
             {
@@ -208,9 +213,14 @@ namespace HighStakes.City
                 ConsumeSelectedProduct();
         }
 
-        private void TrackPlayerActivity(Keyboard keyboard)
+        private void OnApplicationFocus(bool focused)
         {
-            double now = Time.realtimeSinceStartupAsDouble;
+            // The next frame can follow a long gap when the window regains focus.
+            playtestFrameAt = Time.realtimeSinceStartupAsDouble;
+        }
+
+        private void TrackPlayerActivity(Keyboard keyboard, double now)
+        {
             var mouse = Mouse.current;
             var gamepad = Gamepad.current;
             bool hasInput = Application.isFocused &&

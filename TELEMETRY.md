@@ -6,6 +6,8 @@ The Editor and Windows build write to `%USERPROFILE%\AppData\LocalLow\Nutelka\hs
 
 Each launch of the game or entry into Editor Play Mode creates a dated `.log` and `.jsonl` pair named `game_<UTC-date-and-time>_<playerCode>_<sessionId>`. Scene changes and retries stay in the same session. By default, each local game profile gets a persistent random `playerCode`. On a shared PC, run `hs_unity.exe -playtest-player p07` with the same assigned code for each run of that participant. Use up to 32 letters, digits, hyphens or underscores, with a letter, digit or underscore first. Use codes assigned for the playtest. Positions refer to the fictional map.
 
+Open the `.log` file in a text editor for a Slovak timeline. Entries marked `[HRANIE]` show seconds since launch and describe milestones, sales, camera changes and player activity. Look for **SÚHRN RELÁCIE** at the end of the last part for the mission and Free Roam times, counts, warehouse spending, play style and exit context. Detailed position samples and exploration cells are in the paired `.jsonl` for analysis.
+
 `Assets/Resources/GameLoggingConfig.json` enables both file formats by default. Firebase is disabled and gameplay payloads stay local. Keep any logs needed for a longer study in an archive directory outside the logger's retention window.
 
 ## Envelope and payload

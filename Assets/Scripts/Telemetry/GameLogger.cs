@@ -44,6 +44,7 @@ public sealed class GameLogger : MonoBehaviour
         public string PlayerCode;
         public string BuildVersion;
         public string PayloadJson;
+        public string PlaytestText;
         public string Source;
     }
 
@@ -91,6 +92,8 @@ public sealed class GameLogger : MonoBehaviour
     private readonly HashSet<Vector2Int> freeRoamSectors = new HashSet<Vector2Int>();
     private double nextPlaytimeSnapshot = 15;
     private string sessionEndPayload;
+    private string sessionEndText;
+    private GameplayEventData lastPlaytestExit;
     private bool quitRecorded;
 
     // File I/O
@@ -596,14 +599,12 @@ public sealed class GameLogger : MonoBehaviour
             string jsonLine = config.enableJsonlLogging ? FormatJsonlEntry(entry) : null;
             long jsonBytes = jsonLine == null ? 0 : Encoding.UTF8.GetByteCount(jsonLine) + 2L;
 
-            // Formatted line: [2026-11-21 21:30:18.145 UTC] [INFO] [GAME] game_started | Game initialized
-            string levelString = entry.Level.ToString().ToUpperInvariant();
-            string categoryString = entry.Category.ToUpperInvariant();
+            string line = entry.PayloadJson == null
+                ? $"[{entry.TimestampUtc} UTC] [{entry.Level.ToString().ToUpperInvariant()}] [{entry.Category.ToUpperInvariant()}] {entry.Action} | {entry.Message}"
+                : entry.PlaytestText;
 
-            string line = $"[{entry.TimestampUtc} UTC] [{levelString}] [{categoryString}] {entry.Action} | {entry.Message}";
-
-            // Estimate bytes
-            long estimatedBytes = (long)Encoding.UTF8.GetByteCount(line) + 2L;
+            long lineBytes = line == null ? 0 : Encoding.UTF8.GetByteCount(line) + 2L;
+            long estimatedBytes = lineBytes;
             if (!string.IsNullOrEmpty(entry.StackTrace))
                 estimatedBytes += (long)Encoding.UTF8.GetByteCount(entry.StackTrace) + 30L;
 
@@ -614,8 +615,11 @@ public sealed class GameLogger : MonoBehaviour
                     return;
             }
 
-            activeLogWriter.WriteLine(line);
-            currentLogFileSizeBytes += (long)Encoding.UTF8.GetByteCount(line) + 2L;
+            if (line != null)
+            {
+                activeLogWriter.WriteLine(line);
+                currentLogFileSizeBytes += lineBytes;
+            }
 
             if (!string.IsNullOrEmpty(entry.StackTrace))
             {
@@ -755,7 +759,8 @@ public sealed class GameLogger : MonoBehaviour
             if (ReferenceEquals(logger, null) || data == null) return;
             data.sessionSeconds = logger.sessionClock.Elapsed.TotalSeconds;
             logger.UpdatePlaytestTotals(action, data);
-            logger.EnqueueLog(GameLogLevel.Info, "gameplay", action, "", null, JsonUtility.ToJson(data), false);
+            logger.EnqueueLog(GameLogLevel.Info, "gameplay", action, "", null, JsonUtility.ToJson(data), false,
+                PlaytestTextLog.Event(action, data));
         }
         catch { /* Optional telemetry must never interrupt gameplay. */ }
     }
@@ -785,7 +790,7 @@ public sealed class GameLogger : MonoBehaviour
         }
     }
 
-    public static void RecordPlaytime(float seconds, bool mission)
+    public static void RecordPlaytime(double seconds, bool mission)
     {
         var logger = instance;
         if (logger == null || !logger.gameplaySession || logger.quitRecorded) return;
@@ -827,6 +832,7 @@ public sealed class GameLogger : MonoBehaviour
         data.activePlaySeconds = logger.playtestTotals.activePlaySeconds;
         data.missionSeconds = logger.playtestTotals.missionSeconds;
         data.freeRoamSeconds = logger.playtestTotals.freeRoamSeconds;
+        logger.lastPlaytestExit = data;
         Track("playtest_exit", data);
         if (quitting) logger.quitRecorded = true;
     }
@@ -856,7 +862,8 @@ public sealed class GameLogger : MonoBehaviour
         return true;
     }
 
-    private void EnqueueLog(GameLogLevel level, string category, string action, string message, string stackTrace, string payloadJson = null, bool echo = true)
+    private void EnqueueLog(GameLogLevel level, string category, string action, string message, string stackTrace,
+        string payloadJson = null, bool echo = true, string playtestText = null)
     {
         string normCategory = string.IsNullOrWhiteSpace(category) ? "GAMEPLAY" : category.Trim();
         string normAction = string.IsNullOrWhiteSpace(action) ? "event" : action.Trim();
@@ -877,6 +884,7 @@ public sealed class GameLogger : MonoBehaviour
             PlayerCode = playerCode,
             BuildVersion = cachedAppVersion,
             PayloadJson = payloadJson,
+            PlaytestText = playtestText,
             Source = GameplaySource
         };
 
@@ -1046,6 +1054,7 @@ public sealed class GameLogger : MonoBehaviour
             playtestTotals.duration = (float)playtestTotals.sessionSeconds;
             playtestTotals.completed = CampaignCompleted;
             sessionEndPayload = JsonUtility.ToJson(playtestTotals);
+            sessionEndText = PlaytestTextLog.Summary(playtestTotals, lastPlaytestExit);
         }
         Shutdown();
     }
@@ -1080,10 +1089,12 @@ public sealed class GameLogger : MonoBehaviour
         EnqueueLog(GameLogLevel.Info, "GAME", "game_shutdown", "Application shutdown requested. Draining log queue.", null, null, false);
         if (gameplaySession)
         {
+            double duration = sessionClock.Elapsed.TotalSeconds;
             string payload = sessionEndPayload ?? (
-                "{\"duration\":" + sessionClock.Elapsed.TotalSeconds.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) +
+                "{\"duration\":" + duration.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) +
                 ",\"completed\":" + (CampaignCompleted ? "true" : "false") + "}");
-            EnqueueLog(GameLogLevel.Info, "gameplay", "session_end", "", null, payload, false);
+            EnqueueLog(GameLogLevel.Info, "gameplay", "session_end", "", null, payload, false,
+                sessionEndText ?? PlaytestTextLog.IncompleteSummary(duration));
         }
         lock (queueGate) acceptingEvents = false;
 
